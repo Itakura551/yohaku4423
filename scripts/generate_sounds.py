@@ -686,7 +686,10 @@ def main(names):
             out = os.path.join(OUT_DIR, f"{name}.m4a")
             subprocess.run(
                 ["ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "128k",
-                 "-movflags", "+faststart", out],
+                 "-movflags", "+faststart",
+                 # 映像用の既定値 (1000) だと編集リストの長さがミリ秒に丸められ、
+                 # iOS で読み込んだときにループ長が数サンプルずれるので、サンプル単位にする
+                 "-movie_timescale", str(SR), out],
                 check=True,
             )
         peak = np.max(np.abs(x))

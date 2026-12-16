@@ -1,6 +1,11 @@
 # Yohaku（余白）
 
-森の映像と環境音で「余白の時間」をつくる、リラックス用アプリです（Expo / React Native）。
+森の映像と環境音で「余白の時間」をつくる、リラックス用アプリです。
+
+| 版 | 場所 | 説明 |
+| --- | --- | --- |
+| **iPhone（Swift / SwiftUI）** | [`ios/`](ios/README.md) | ネイティブ版。Mac の Xcode で開いて実行 |
+| Expo（React Native） | `mobile/` | iPhone / Android / ブラウザで動く版 |
 
 ## できること
 
@@ -17,7 +22,10 @@
 - 環境音はバックグラウンドでも鳴り続けます（画面を消しても OK）。
 - PC のブラウザでは、マウスホイール・↑↓キー・Esc・スペースでも操作できます。
 
-## 起動方法（スマホで試す）
+## 起動方法（Expo 版をスマホで試す）
+
+Swift 版の動かし方は [ios/README.md](ios/README.md) を見てください。
+
 
 1. スマホに **Expo Go** をインストール（App Store / Google Play）
 2. PC で:
@@ -48,6 +56,7 @@ mobile/
   assets/videos/kesiki.mp4  背景映像（1080×1920、20 秒の継ぎ目なしループ）
   assets/sounds/*.m4a       環境音（下記スクリプトで合成）
 scripts/generate_sounds.py  環境音ジェネレーター
+ios/                        iPhone 版（Swift / SwiftUI）→ ios/README.md
 ```
 
 ### 環境音を作り直す
@@ -61,7 +70,7 @@ python3 -m venv .venv && .venv/bin/pip install numpy scipy   # 初回のみ
 .venv/bin/python scripts/generate_sounds.py rain     # 雨だけ
 ```
 
-（ffmpeg が必要です）
+（ffmpeg が必要です。Swift 版で使うときは、できた m4a を `ios/Yohaku/Resources/Sounds/` にもコピーします）
 
 ---
 
