@@ -31,6 +31,15 @@ import { Toast, useToast } from './src/components/Toast';
 
 const BELL = require('./assets/sounds/bell.m4a');
 
+// Web 版の <video> は幅・高さが指定されず元の大きさ（1080×1920）で表示されてしまうので、
+// 画面いっぱいに広げる（object-fit: cover で切り抜かれる）
+if (Platform.OS === 'web' && typeof document !== 'undefined' && !document.getElementById('yohaku-video-fit')) {
+  const style = document.createElement('style');
+  style.id = 'yohaku-video-fit';
+  style.textContent = 'video { width: 100% !important; height: 100% !important; }';
+  document.head.appendChild(style);
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -164,7 +173,9 @@ function Home() {
   }, []);
 
   // 読み上げ機能（VoiceOver / TalkBack）を使っている場合は、操作ボタンを最初から出しておく
+  // （Web では判定できず常に true が返るので、スマホ版のみ）
   React.useEffect(() => {
+    if (Platform.OS === 'web') return;
     AccessibilityInfo.isScreenReaderEnabled()
       .then((on) => {
         if (on) showControls();

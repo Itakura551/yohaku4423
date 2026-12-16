@@ -29,6 +29,7 @@
 3. 表示された QR コードを、iPhone はカメラ、Android は Expo Go で読み取る
 
 ブラウザで試す場合は `npx expo start --web`。
+どこに置いても動く静的サイトとして書き出すには `scripts/build_web_preview.sh`（出力は `mobile/dist/`）。
 
 > Expo SDK 58 に更新済みです（最新の Expo Go で開けます）。
 
