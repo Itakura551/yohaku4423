@@ -1,331 +1,486 @@
 import * as React from 'react';
 import {
-  StyleSheet,
-  View,
-  Text,
-  AppState,
+  AccessibilityInfo,
   Animated,
-  PanResponder,
-  TouchableOpacity,
-  Dimensions,
+  AppState,
   Easing,
+  PanResponder,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
 } from 'react-native';
-import { Video, ResizeMode } from 'expo-av';
+import { StatusBar } from 'expo-status-bar';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import videoSource from './videoSource';
+import { PRESETS, SOUND_BY_ID, mixTitle, sameMix } from './src/sounds';
+import { useMixer } from './src/useMixer';
+import { useTimer, formatTime } from './src/useTimer';
+import { useFavorites } from './src/useFavorites';
+import { playOneShot } from './src/audio/engine';
+import { font, glass, tap, textShadow } from './src/theme';
+import SoundMixer from './src/components/SoundMixer';
+import TimerPanel from './src/components/TimerPanel';
+import MixesSheet from './src/components/MixesSheet';
+import { Toast, useToast } from './src/components/Toast';
+
+const BELL = require('./assets/sounds/bell.m4a');
 
 export default function App() {
-  const videoRef = React.useRef(null);
-  const overlayOpacity = React.useRef(new Animated.Value(0)).current;
-  const overlayVisible = React.useRef(false);
-  const [isPlaying, setIsPlaying] = React.useState(true);
-  const timerOpacity = React.useRef(new Animated.Value(0)).current;
-  const [timerVisible, setTimerVisible] = React.useState(false);
+  return (
+    <SafeAreaProvider>
+      <Home />
+    </SafeAreaProvider>
+  );
+}
 
-  // Down-swipe overlay (slide from top)
-  const SCREEN_HEIGHT_LOCAL = Dimensions.get('window').height;
-  const downOpacity = React.useRef(new Animated.Value(0)).current;
-  const downTranslate = React.useRef(new Animated.Value(-SCREEN_HEIGHT_LOCAL)).current;
-  const [downVisible, setDownVisible] = React.useState(false);
+/** 表示/非表示をアニメーションさせ、閉じ終わったら外す */
+function usePresence(visible, { inMs = 240, outMs = 200 } = {}) {
+  const anim = React.useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const [mounted, setMounted] = React.useState(visible);
+  React.useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      Animated.timing(anim, { toValue: 1, duration: inMs, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    } else {
+      Animated.timing(anim, { toValue: 0, duration: outMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+        if (finished) setMounted(false);
+      });
+    }
+  }, [visible, anim, inMs, outMs]);
+  return { anim, mounted };
+}
 
-  const showTimer = React.useCallback(() => {
-    setTimerVisible(true);
-    Animated.timing(timerOpacity, {
-      toValue: 1,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-  }, [timerOpacity]);
+function Home() {
+  const insets = useSafeAreaInsets();
+  const { height: H } = useWindowDimensions();
+  const mixer = useMixer();
+  const favorites = useFavorites();
+  const toast = useToast();
 
-  const hideTimer = React.useCallback(() => {
-    Animated.timing(timerOpacity, {
-      toValue: 0,
-      duration: 200,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished) setTimerVisible(false);
-    });
-  }, [timerOpacity]);
+  const [controlsVisible, setControlsVisible] = React.useState(false);
+  const [mixerOpen, setMixerOpen] = React.useState(false);
+  const [focusSearch, setFocusSearch] = React.useState(false);
+  const [panel, setPanel] = React.useState(null); // 'timer' | 'mixes' | null
+  const [presetIndex, setPresetIndex] = React.useState(-1);
+  const [hintVisible, setHintVisible] = React.useState(true);
 
-  // Down-swipe screen show/hide
-  const showDownScreen = React.useCallback(() => {
-    setDownVisible(true);
-    Animated.parallel([
-      Animated.timing(downOpacity, {
-        toValue: 1,
-        duration: 240,
-        useNativeDriver: true,
-      }),
-      Animated.timing(downTranslate, {
-        toValue: 0,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [downOpacity, downTranslate]);
+  // ---- 背景映像 -----------------------------------------------------------
+  const player = useVideoPlayer(videoSource, (p) => {
+    p.loop = true;
+    p.muted = true;
+    p.audioMixingMode = 'mixWithOthers'; // 映像が環境音を止めないように
+    p.keepScreenOnWhilePlaying = false; // 寝るときは普通に画面が消えるように
+    p.play();
+  });
 
-  const hideDownScreen = React.useCallback(() => {
-    Animated.parallel([
-      Animated.timing(downOpacity, {
-        toValue: 0,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-      Animated.timing(downTranslate, {
-        toValue: -SCREEN_HEIGHT_LOCAL,
-        duration: 240,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) setDownVisible(false);
-    });
-  }, [downOpacity, downTranslate]);
+  const playingRef = React.useRef(mixer.playing);
+  playingRef.current = mixer.playing;
 
   React.useEffect(() => {
-    const sub = AppState.addEventListener('change', async (nextState) => {
-      const video = videoRef.current;
+    try {
+      if (mixer.playing) player.play();
+      else player.pause();
+    } catch (e) {
+      // player not ready
+    }
+  }, [mixer.playing, player]);
+
+  React.useEffect(() => {
+    // 裏に回ったら映像だけ止める（環境音は鳴り続ける）
+    const sub = AppState.addEventListener('change', (s) => {
       try {
-        if (!video) return;
-        if (nextState === 'active') {
-          if (isPlaying) await video.playAsync();
+        if (s === 'active') {
+          if (playingRef.current) player.play();
         } else {
-          await video.pauseAsync();
+          player.pause();
         }
       } catch (e) {
         // ignore
       }
     });
     return () => sub.remove();
-  }, [isPlaying]);
+  }, [player]);
 
-  const showOverlay = React.useCallback(() => {
-    if (overlayVisible.current) return;
-    overlayVisible.current = true;
-    Animated.timing(overlayOpacity, {
-      toValue: 1,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-  }, [overlayOpacity]);
+  // ---- タイマー ------------------------------------------------------------
+  const wakeTimer = React.useRef(null);
+  React.useEffect(() => () => clearInterval(wakeTimer.current), []);
 
-  const hideOverlay = React.useCallback(() => {
-    if (!overlayVisible.current) return;
-    overlayVisible.current = false;
-    Animated.timing(overlayOpacity, {
-      toValue: 0,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-  }, [overlayOpacity]);
+  const handleTimerFinish = React.useCallback(
+    (modeId) => {
+      if (modeId === 'focus') {
+        playOneShot(BELL, 0.9);
+        toast.show('おつかれさまでした 🍵', 3500);
+        mixer.fadeOutAndPause(6000);
+      } else if (modeId === 'sleep') {
+        mixer.fadeOutAndPause(60000);
+      } else if (modeId === 'alarm') {
+        // 風鈴のあと、鳥の声がだんだん大きくなる
+        playOneShot(BELL, 1);
+        toast.show('おはようございます ☀️', 4000);
+        let v = 0.1;
+        mixer.applyMix({ birds: v });
+        clearInterval(wakeTimer.current);
+        wakeTimer.current = setInterval(() => {
+          v = Math.min(0.85, v + 0.025);
+          mixer.setVolume('birds', v);
+          if (v >= 0.85) clearInterval(wakeTimer.current);
+        }, 1000);
+      } else {
+        toast.show('タイマーが終了しました', 3000);
+        mixer.fadeOutAndPause(8000);
+      }
+    },
+    [mixer, toast]
+  );
+  const timer = useTimer(handleTimerFinish);
 
+  // ---- 操作 ----------------------------------------------------------------
+  const hideHint = () => setHintVisible(false);
+  React.useEffect(() => {
+    const t = setTimeout(hideHint, 6500);
+    return () => clearTimeout(t);
+  }, []);
+
+  const openMixer = React.useCallback((withSearch = false) => {
+    hideHint();
+    setFocusSearch(withSearch);
+    setPanel(null);
+    setMixerOpen(true);
+  }, []);
+  const closeMixer = React.useCallback(() => {
+    setMixerOpen(false);
+    setFocusSearch(false);
+  }, []);
+
+  const showControls = React.useCallback(() => {
+    hideHint();
+    setControlsVisible(true);
+  }, []);
+
+  // 読み上げ機能（VoiceOver / TalkBack）を使っている場合は、操作ボタンを最初から出しておく
+  React.useEffect(() => {
+    AccessibilityInfo.isScreenReaderEnabled()
+      .then((on) => {
+        if (on) showControls();
+      })
+      .catch(() => {});
+  }, [showControls]);
+
+  const openPanel = (name) => {
+    tap();
+    setPanel(name);
+  };
+  const closePanel = React.useCallback(() => setPanel(null), []);
+
+  const applyMix = (mix, name) => {
+    mixer.applyMix(mix);
+    if (name) toast.show(name);
+  };
+
+  const stepPreset = (dir) => {
+    tap();
+    const len = PRESETS.length;
+    const i = presetIndex < 0 ? (dir > 0 ? 0 : len - 1) : (presetIndex + dir + len) % len;
+    setPresetIndex(i);
+    applyMix(PRESETS[i].mix, PRESETS[i].name);
+  };
+
+  const currentFavorite = favorites.find(mixer.mix);
+  const toggleFavorite = () => {
+    tap();
+    if (mixer.activeCount === 0) {
+      toast.show('サウンドを選ぶと、お気に入りに保存できます');
+    } else if (currentFavorite) {
+      favorites.remove(currentFavorite.id);
+      toast.show('お気に入りから外しました');
+    } else {
+      favorites.add(mixer.mix);
+      toast.show('お気に入りに保存しました ♡');
+    }
+  };
+
+  const mixName =
+    mixer.activeCount === 0
+      ? null
+      : PRESETS.find((p) => sameMix(p.mix, mixer.mix))?.name ?? currentFavorite?.name ?? mixTitle(mixer.mix);
+
+  const onBackgroundPress = () => {
+    hideHint();
+    if (panel) setPanel(null);
+    else setControlsVisible((v) => !v);
+  };
+
+  // 画面全体のタッチ：
+  //   タップ → 操作ボタンの表示/非表示（パネル表示中は閉じる）
+  //   上スワイプ → 操作ボタン、下スワイプ → サウンドミキサー
+  //   パネル表示中は下スワイプで閉じる
+  const live = React.useRef({});
+  live.current = {
+    mixerOpen,
+    panel,
+    openMixer,
+    closeMixer,
+    showControls,
+    closePanel,
+    onBackgroundPress,
+    togglePlay: mixer.togglePlay,
+    hideControls: () => setControlsVisible(false),
+  };
+  const fired = React.useRef(false);
   const pan = React.useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 12,
-      onPanResponderMove: (_, g) => {
-        // Downward swipe opens the specified screen
-        if (!downVisible && g.dy > 28) {
-          showDownScreen();
-          return;
-        }
-        // Upward swipe closes the down screen
-        if (downVisible && g.dy < -28) {
-          hideDownScreen();
-          return;
-        }
-        // Existing overlay: respond only to upward swipe to show controls
-        if (!downVisible && g.dy < -12) {
-          showOverlay();
-        }
+      // ボタンなどが反応しなかった場所のタッチは、ここで受け取る
+      onStartShouldSetPanResponder: () => !live.current.mixerOpen,
+      onMoveShouldSetPanResponder: (_, g) =>
+        !live.current.mixerOpen && live.current.panel !== 'mixes' && Math.abs(g.dy) > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2,
+      onPanResponderGrant: () => {
+        fired.current = false;
       },
       onPanResponderRelease: (_, g) => {
-        if (!downVisible && g.dy < -20) {
-          showOverlay();
+        if (!fired.current && Math.abs(g.dx) < 10 && Math.abs(g.dy) < 10) live.current.onBackgroundPress();
+      },
+      onPanResponderMove: (_, g) => {
+        if (fired.current) return;
+        const s = live.current;
+        if (s.panel) {
+          if (g.dy > 40) {
+            fired.current = true;
+            s.closePanel();
+          }
+          return;
         }
-        if (downVisible && g.dy < -26) {
-          hideDownScreen();
+        if (g.dy > 28) {
+          fired.current = true;
+          s.openMixer();
+        } else if (g.dy < -20) {
+          fired.current = true;
+          s.showControls();
         }
       },
     })
   ).current;
 
-  const togglePlay = async () => {
-    const video = videoRef.current;
-    if (!video) return;
-    try {
-      const status = await video.getStatusAsync();
-      if (status.isPlaying) {
-        await video.pauseAsync();
-        setIsPlaying(false);
-      } else {
-        await video.playAsync();
-        setIsPlaying(true);
+  // PC のブラウザ用：マウスホイールとキーボードでも操作できるように
+  React.useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
+    let last = 0;
+    const onWheel = (e) => {
+      const s = live.current;
+      const now = Date.now();
+      if (s.mixerOpen || now - last < 700) return;
+      if (s.panel) {
+        if (s.panel === 'timer' && e.deltaY < -25) {
+          last = now;
+          s.closePanel();
+        }
+        return;
       }
-    } catch (e) {
-      // ignore
-    }
-  };
+      if (e.deltaY < -25) {
+        last = now;
+        s.openMixer();
+      } else if (e.deltaY > 25) {
+        last = now;
+        s.showControls();
+      }
+    };
+    const onKey = (e) => {
+      const s = live.current;
+      if (e.key === 'Escape') {
+        if (s.mixerOpen) s.closeMixer();
+        else if (s.panel) s.closePanel();
+        else s.hideControls();
+        return;
+      }
+      if (e.target && e.target.tagName === 'INPUT') return;
+      if (e.key === 'ArrowDown' && !s.mixerOpen) s.openMixer();
+      else if (e.key === 'ArrowUp') {
+        if (s.mixerOpen) s.closeMixer();
+        else s.showControls();
+      } else if (e.key === ' ' && !s.mixerOpen) {
+        e.preventDefault();
+        s.togglePlay();
+      }
+    };
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
 
-  const seek = async (deltaMs) => {
-    const v = videoRef.current;
-    if (!v) return;
-    try {
-      const s = await v.getStatusAsync();
-      const next = Math.max(0, (s.positionMillis || 0) + deltaMs);
-      await v.setPositionAsync(next);
-    } catch (e) {
-      // ignore
-    }
-  };
+  // ---- アニメーション ------------------------------------------------------
+  const controlsShown = controlsVisible && !panel && !mixerOpen;
+  const controls = usePresence(controlsShown, { inMs: 220, outMs: 220 });
+  const mixerP = usePresence(mixerOpen, { inMs: 300, outMs: 260 });
+  const timerP = usePresence(panel === 'timer');
+  const mixesP = usePresence(panel === 'mixes');
+  const hint = usePresence(hintVisible && !mixerOpen && !panel && !controlsVisible, { inMs: 600, outMs: 500 });
+
+  const slideUp = (anim) => ({
+    opacity: anim,
+    transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [40, 0] }) }],
+  });
+
+  const OVERLAY_HEIGHT = Math.round(H * 0.54);
+  const timerBadge = timer.status !== 'idle';
 
   return (
     <View style={styles.container} {...pan.panHandlers}>
-      <Video
-        ref={videoRef}
-        style={styles.video}
-        source={videoSource}
-        resizeMode={ResizeMode.COVER}
-        isMuted
-        isLooping
-        shouldPlay
-        onPlaybackStatusUpdate={(s) => setIsPlaying(!!s.isPlaying)}
+      <StatusBar style="light" />
+      <VideoView
+        player={player}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        nativeControls={false}
+        allowsPictureInPicture={false}
+        playsInline
+        pointerEvents="none"
       />
-      <Text style={styles.brand}>Yohaku</Text>
 
-      {/* 影＋操作UI */}
-      <Animated.View style={[styles.overlayWrap, { opacity: overlayOpacity }, (timerVisible || downVisible) && { display: 'none' }]}>
+      <Text style={[styles.brand, { top: insets.top + 16 }]} pointerEvents="none">
+        Yohaku
+      </Text>
 
-        {/* 画面全体のグラデーション影 */}
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(0,0,0,0.0)', 'rgba(0,0,0,0.20)', 'rgba(0,0,0,0.20)', 'rgba(0,0,0,0.0)']}
-          locations={[0, 0.58, 0.78, 1]}
-          style={styles.overlayGradient}
-        />
+      {/* 右上：タイマー残り時間・再生中のサウンド */}
+      <View style={[styles.badges, { top: insets.top + 10 }]} pointerEvents="box-none">
+        {mixer.activeCount > 0 && (
+          <TouchableOpacity style={styles.badge} onPress={() => openMixer()} accessibilityLabel="サウンドミキサーを開く">
+            <Text style={styles.badgeText}>
+              {Object.keys(mixer.mix)
+                .slice(0, 4)
+                .map((id) => SOUND_BY_ID[id].emoji)
+                .join(' ')}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {timerBadge && (
+          <TouchableOpacity style={styles.badge} onPress={() => openPanel('timer')} accessibilityLabel="タイマーを開く">
+            <Ionicons name={timer.status === 'running' ? timer.mode.icon : 'pause'} size={13} color="#fff" />
+            <Text style={[styles.badgeText, styles.badgeNum]}>{formatTime(timer.remaining)}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
 
-        {/* アイコン行用の下部影 */}
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(0,0,0,0.18)', 'rgba(0,0,0,0.0)']}
-          locations={[0, 1]}
-          style={styles.bottomShadow}
-        />
+      {/* はじめのヒント */}
+      {hint.mounted && (
+        <Animated.View pointerEvents="none" style={[styles.hintWrap, { bottom: insets.bottom + 40, opacity: hint.anim }]}>
+          <Text style={styles.hintText}>↑ スワイプで操作　・　↓ スワイプでサウンド</Text>
+        </Animated.View>
+      )}
 
-        {/* 再生コントロール（中央） */}
-        <View style={[styles.controlsRow, timerVisible && { display: 'none' }]}>
-          <TouchableOpacity style={styles.sideButton} onPress={() => seek(-10000)}>
-            <Ionicons name="play-skip-back" size={24} color="#fff" />
-          </TouchableOpacity>
+      {/* 影＋操作UI（上スワイプ） */}
+      {controls.mounted && (
+        <Animated.View style={[styles.overlayWrap, { opacity: controls.anim }]} pointerEvents={controlsShown ? 'box-none' : 'none'}>
+          {/* 画面全体のグラデーション影 */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(0,0,0,0.0)', 'rgba(0,0,0,0.20)', 'rgba(0,0,0,0.20)', 'rgba(0,0,0,0.0)']}
+            locations={[0, 0.58, 0.78, 1]}
+            style={[styles.overlayGradient, { height: OVERLAY_HEIGHT }]}
+          />
+          {/* アイコン行用の下部影 */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(0,0,0,0.18)', 'rgba(0,0,0,0.0)']}
+            locations={[0, 1]}
+            style={[styles.bottomShadow, { height: Math.round(OVERLAY_HEIGHT * 0.6) }]}
+          />
 
-          <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
-            <Ionicons name={isPlaying ? 'pause' : 'play'} size={30} color="#fff" style={styles.iconShadow} />
-          </TouchableOpacity>
+          <Text style={[styles.mixName, { bottom: Math.round(OVERLAY_HEIGHT * 0.3) + 98 }]} numberOfLines={1}>
+            {mixName ?? '下にスワイプしてサウンドを選ぶ'}
+          </Text>
 
-          <TouchableOpacity style={styles.sideButton} onPress={() => seek(10000)}>
-            <Ionicons name="play-skip-forward" size={24} color="#fff" />
-          </TouchableOpacity>
-        </View>
+          {/* 再生コントロール（中央）：⏮ ⏭ はおすすめミックスの切り替え */}
+          <View style={[styles.controlsRow, { bottom: Math.round(OVERLAY_HEIGHT * 0.3) }]}>
+            <TouchableOpacity style={styles.sideButton} onPress={() => stepPreset(-1)} accessibilityLabel="前のミックス">
+              <Ionicons name="play-skip-back" size={24} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.playButton}
+              onPress={() => {
+                tap();
+                mixer.togglePlay();
+              }}
+              accessibilityLabel={mixer.playing ? '一時停止' : '再生'}
+            >
+              <Ionicons name={mixer.playing ? 'pause' : 'play'} size={30} color="#fff" style={textShadow} />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.sideButton} onPress={() => stepPreset(1)} accessibilityLabel="次のミックス">
+              <Ionicons name="play-skip-forward" size={24} color="#fff" />
+            </TouchableOpacity>
+          </View>
 
-        {/* 下部の小アイコン群 */}
-        <View style={[styles.bottomRow, timerVisible && { display: 'none' }]}>
-          <TouchableOpacity style={styles.smallCircle}>
-            <Ionicons name="search" size={22} color="#fff" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.smallCircle} onPress={showTimer}>
-            <Ionicons name="time-outline" size={22} color="#fff" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.smallCircle}>
-            <Ionicons name="list" size={22} color="#fff" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.smallCircle}>
-            <Ionicons name="heart-outline" size={22} color="#fff" />
-          </TouchableOpacity>
-        </View>
-      </Animated.View>
-      {downVisible && (
-        <Animated.View style={[styles.downOverlay, { opacity: downOpacity, transform: [{ translateY: downTranslate }] }]}>
-          <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0.45)']} locations={[0, 1]} style={StyleSheet.absoluteFillObject} />
-          <View style={styles.downHeader}>
-            <Text style={styles.downTitle}>サウンドミキサー</Text>
-            <TouchableOpacity style={styles.downClose} onPress={hideDownScreen}>
-              <Ionicons name="close" size={20} color="#fff" />
+          {/* 下部の小アイコン群 */}
+          <View style={[styles.bottomRow, { bottom: Math.max(56, insets.bottom + 28) }]}>
+            <TouchableOpacity style={styles.smallCircle} onPress={() => openMixer(true)} accessibilityLabel="サウンドを検索">
+              <Ionicons name="search" size={22} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.smallCircle} onPress={() => openPanel('timer')} accessibilityLabel="タイマー">
+              <Ionicons name="time-outline" size={22} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.smallCircle} onPress={() => openPanel('mixes')} accessibilityLabel="ミックス一覧">
+              <Ionicons name="list" size={22} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.smallCircle} onPress={toggleFavorite} accessibilityLabel="お気に入り">
+              <Ionicons name={currentFavorite ? 'heart' : 'heart-outline'} size={22} color={currentFavorite ? '#ff9db0' : '#fff'} />
             </TouchableOpacity>
           </View>
         </Animated.View>
       )}
-      {timerVisible && (
-        <Animated.View style={[styles.timerOverlayWrap, { opacity: timerOpacity }]}>
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(0,0,0,0.48)', 'rgba(0,0,0,0.28)', 'rgba(0,0,0,0.06)', 'rgba(0,0,0,0.0)']}
-            locations={[0, 0.50, 0.92, 1]}
-            style={styles.timerOverlayGradient}
-          />
-          {/* タイマー用ボトム帯グラデーション（影帯） */}
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(0,0,0,0.0)', 'rgba(0,0,0,0.12)', 'rgba(0,0,0,0.12)', 'rgba(0,0,0,0.0)']}
-            locations={[0, 0.2, 0.8, 1]}
-            style={styles.timerBottomBand}
-          />
 
-          <View style={styles.timerSectionDividerOverlay} />
-          <Text style={[styles.timerTitle, styles.timerTitleOverlay]}>アラーム</Text>
-          <TouchableOpacity style={styles.timerCloseOverlay} onPress={hideTimer}>
-            <Ionicons name="close" size={20} color="#fff" style={styles.iconShadow} />
-          </TouchableOpacity>
-          <View style={styles.timerIconsRowOverlay}>
-            <TouchableOpacity style={styles.timerIconCircle}>
-              <Ionicons name="timer-outline" size={22} color="#fff" style={styles.iconShadow} />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.timerIconCircle}>
-              <Ionicons name="book-outline" size={22} color="#fff" style={styles.iconShadow} />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.timerIconCircle}>
-              <Ionicons name="moon-outline" size={22} color="#fff" style={styles.iconShadow} />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.timerIconCircle}>
-              <Ionicons name="alarm-outline" size={22} color="#fff" style={styles.iconShadow} />
-            </TouchableOpacity>
-          </View>
-          <View style={styles.clockWrap}>
-            <Text style={styles.bigClock}>00:30</Text>
-          </View>
-        </Animated.View>
+      {timerP.mounted && <TimerPanel style={slideUp(timerP.anim)} insets={insets} timer={timer} onClose={closePanel} />}
+
+      {mixesP.mounted && (
+        <MixesSheet
+          style={slideUp(mixesP.anim)}
+          insets={insets}
+          currentMix={mixer.mix}
+          favorites={favorites.favorites}
+          onApply={applyMix}
+          onDelete={favorites.remove}
+          onClose={closePanel}
+        />
       )}
+
+      {mixerP.mounted && (
+        <SoundMixer
+          style={{
+            opacity: mixerP.anim,
+            transform: [{ translateY: mixerP.anim.interpolate({ inputRange: [0, 1], outputRange: [-H, 0] }) }],
+          }}
+          insets={insets}
+          mix={mixer.mix}
+          onToggle={mixer.toggle}
+          onVolume={mixer.setVolume}
+          onStopAll={mixer.stopAll}
+          onClose={closeMixer}
+          focusSearch={focusSearch}
+        />
+      )}
+
+      <Toast toast={toast} top={insets.top + 52} />
     </View>
   );
 }
-
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const OVERLAY_HEIGHT = Math.round(SCREEN_HEIGHT * 0.54);
-const PANEL_HEIGHT = Math.round(OVERLAY_HEIGHT * 0.33);
-const BOTTOM_SHADOW_HEIGHT = Math.round(OVERLAY_HEIGHT * 0.6);
-const TIMER_OVERLAY_HEIGHT = Math.round(SCREEN_HEIGHT * 0.48);
-   const TIMER_BOTTOM_BAND_HEIGHT = Math.round(SCREEN_HEIGHT * 0.14);
-   const TIMER_ICONS_BOTTOM = Math.round(SCREEN_HEIGHT * 0.30);
-   const TIMER_TITLE_BOTTOM = TIMER_ICONS_BOTTOM + 100;
-   const TIMER_SECTION_DIVIDER_BOTTOM = TIMER_TITLE_BOTTOM - 18;
-   const TIMER_SHADOW_BOUNDARY_BOTTOM = TIMER_OVERLAY_HEIGHT;
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#000',
-  },
-  video: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+    overflow: 'hidden',
   },
   brand: {
+    ...font,
     position: 'absolute',
-    top: 16,
     left: 16,
+    zIndex: 5,
     color: '#fff',
     fontWeight: '600',
     letterSpacing: 1,
@@ -333,61 +488,73 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 2,
   },
+  badges: {
+    position: 'absolute',
+    right: 12,
+    zIndex: 5,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  badge: {
+    ...glass,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  badgeText: {
+    ...font,
+    color: '#fff',
+    fontSize: 13,
+  },
+  badgeNum: {
+    fontVariant: ['tabular-nums'],
+  },
+  hintWrap: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 5,
+  },
+  hintText: {
+    ...font,
+    ...textShadow,
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 13,
+    letterSpacing: 0.5,
+  },
   overlayWrap: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 10,
-  },
-  // Down-swipe overlay styles
-  downOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 25,
-  },
-  downHeader: {
-    position: 'absolute',
-    top: 74,
-    left: 24,
-    right: 24,
-    alignItems: 'center',
-  },
-  downTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '600',
-    opacity: 0.95,
-    textAlign: 'center',
-  },
-  downClose: {
-    position: 'absolute',
-    right: 0,
-    top: -2,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
   },
   overlayGradient: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    height: OVERLAY_HEIGHT,
   },
   bottomShadow: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    height: BOTTOM_SHADOW_HEIGHT,
   },
-
+  mixName: {
+    ...font,
+    ...textShadow,
+    position: 'absolute',
+    left: 32,
+    right: 32,
+    textAlign: 'center',
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 15,
+    letterSpacing: 1,
+  },
   controlsRow: {
     position: 'absolute',
     width: '100%',
-    bottom: Math.round(OVERLAY_HEIGHT * 0.30),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -416,7 +583,6 @@ const styles = StyleSheet.create({
   },
   bottomRow: {
     position: 'absolute',
-    bottom: 56,
     left: 24,
     right: 24,
     flexDirection: 'row',
@@ -424,146 +590,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   smallCircle: {
+    ...glass,
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.10)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  timerOverlayWrap: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 20,
-  },
-  timerOverlayGradient: {
-     position: 'absolute',
-     left: 0,
-     right: 0,
-     bottom: 0,
-     height: TIMER_OVERLAY_HEIGHT,
-   },
-   timerBottomBand: {
-     position: 'absolute',
-     left: 0,
-     right: 0,
-     bottom: 0,
-     height: TIMER_BOTTOM_BAND_HEIGHT,
-   },
-   timerShadowBoundary: {
-       position: 'absolute',
-       left: 0,
-       right: 0,
-       bottom: TIMER_SHADOW_BOUNDARY_BOTTOM,
-       height: 2,
-       backgroundColor: 'rgba(0,0,0,0.32)',
-     },
-   timerTitleOverlay: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: TIMER_TITLE_BOTTOM,
-    },
-    timerSectionDividerOverlay: {
-       position: 'absolute',
-       left: 0,
-       right: 0,
-       bottom: TIMER_SECTION_DIVIDER_BOTTOM,
-       height: 1,
-       backgroundColor: 'rgba(255,255,255,0.18)',
-     },
-   timerCloseOverlay: {
-      position: 'absolute',
-      right: 24,
-      bottom: TIMER_TITLE_BOTTOM,
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: 'rgba(255,255,255,0.10)',
-      borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.12)',
-    },
-   timerIconsRowOverlay: {
-      position: 'absolute',
-      left: 24,
-      right: 24,
-      bottom: TIMER_ICONS_BOTTOM,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-around',
-    },
-  timerPanel: {
-    position: 'absolute',
-    left: 20,
-    right: 20,
-    top: Math.round(SCREEN_HEIGHT * 0.26),
-    paddingVertical: 22,
-    paddingHorizontal: 18,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-  },
-  timerTitle: {
-    textAlign: 'center',
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    opacity: 0.9,
-    marginBottom: 16,
-  },
-  timerClose: {
-    position: 'absolute',
-    right: 12,
-    top: 12,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  timerIconsRow: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 6,
-  },
-  timerIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  clockWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: Math.round(SCREEN_HEIGHT * 0.14),
-    alignItems: 'center',
-  },
-  bigClock: {
-    color: '#fff',
-    fontSize: 60,
-    letterSpacing: 2,
-    fontWeight: '300',
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 6,
-  },
-  iconShadow: {
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 6,
   },
 });

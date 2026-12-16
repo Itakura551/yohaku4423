@@ -1,4 +1,71 @@
-# Yohaku Mobile
+# Yohaku（余白）
+
+森の映像と環境音で「余白の時間」をつくる、リラックス用アプリです（Expo / React Native）。
+
+## できること
+
+| 操作 | 内容 |
+| --- | --- |
+| 起動 | 森の映像が静かにループ再生されます |
+| **上にスワイプ** / タップ | 再生コントロールを表示（⏯ 再生・一時停止、⏮ ⏭ おすすめミックスの切り替え） |
+| **下にスワイプ** | サウンドミキサー。9 種類の環境音（雨・焚き火・波・森の音・風・鳥の声・雷・風鈴・カフェ）をタップで重ね、音量を個別に調整 |
+| 🔍 | サウンドを検索（「あめ」「うみ」「coffee」なども可） |
+| 🕐 | タイマー：タイマー / 集中 / おやすみ / アラーム（仮眠） |
+| ☰ | ミックス一覧（お気に入り＋おすすめ 7 種） |
+| ♡ | 今鳴らしているミックスをお気に入りに保存 |
+
+- 環境音はバックグラウンドでも鳴り続けます（画面を消しても OK）。
+- PC のブラウザでは、マウスホイール・↑↓キー・Esc・スペースでも操作できます。
+
+## 起動方法（スマホで試す）
+
+1. スマホに **Expo Go** をインストール（App Store / Google Play）
+2. PC で:
+   ```sh
+   cd mobile
+   npm install
+   npx expo start
+   ```
+3. 表示された QR コードを、iPhone はカメラ、Android は Expo Go で読み取る
+
+ブラウザで試す場合は `npx expo start --web`。
+
+> Expo SDK 58 に更新済みです（最新の Expo Go で開けます）。
+
+## 構成
+
+```
+mobile/
+  App.js                    画面全体（映像・ジェスチャー・操作 UI）
+  src/sounds.js             サウンド一覧・おすすめミックス
+  src/useMixer.js           ミキサー（複数の音の再生・音量・フェード）
+  src/useTimer.js           タイマー（4 モード）
+  src/useFavorites.js       お気に入り（端末内に保存）
+  src/audio/engine.js       音声エンジン（iOS / Android: expo-audio）
+  src/audio/engine.web.js   音声エンジン（Web: Web Audio API）
+  src/components/           サウンドミキサー・タイマー・ミックス一覧など
+  assets/videos/kesiki.mp4  背景映像（1080×1920、20 秒の継ぎ目なしループ）
+  assets/sounds/*.m4a       環境音（下記スクリプトで合成）
+scripts/generate_sounds.py  環境音ジェネレーター
+```
+
+### 環境音を作り直す
+
+環境音は外部素材を使わず、`scripts/generate_sounds.py` で一から合成しています（著作権の心配なし）。
+音色を変えたいときはスクリプトを編集して:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install numpy scipy   # 初回のみ
+.venv/bin/python scripts/generate_sounds.py          # 全部
+.venv/bin/python scripts/generate_sounds.py rain     # 雨だけ
+```
+
+（ffmpeg が必要です）
+
+---
+
+# 運用ガイド（バックアップ・復元）
+
 
 現在のデザインを安全にバックアップ・復元するための運用ガイドです。
 
@@ -42,8 +109,8 @@
   - `yohaku-root.zip`（ルート一式、`.git` や `snapshots/*.tar.gz` を除外）
 
 ## 4. 大容量ファイルの扱い
-- `mobile/assets/videos/kesiki.mp4` は約70MB（100MB未満なので現状OK）。
-- 長期的には Git LFS を検討可能です（希望があれば設定対応します）。
+- `mobile/assets/videos/kesiki.mp4` は Git LFS で管理しています（現在は約 9MB に圧縮済み。元の 73MB 版は LFS の履歴に残っています）。
+- 環境音（`mobile/assets/sounds/*.m4a`、各 1MB 前後）は通常の Git で管理しています。
 
 ## 5. スナップショット（ローカル）
 - ローカルの圧縮スナップショット作成例:
