@@ -138,7 +138,7 @@ export default function SoundMixer({ style, insets, mix, onToggle, onVolume, onS
                 >
                   <Text style={[styles.emoji, { fontSize: Math.round(button * 0.4) }, !on && styles.emojiOff]}>{s.emoji}</Text>
                 </Pressable>
-                <Text style={[styles.label, on && styles.labelOn]}>{s.label}</Text>
+                <Text style={[styles.label, s.label.length > 7 && styles.labelLong, on && styles.labelOn]} numberOfLines={1}>{s.label}</Text>
                 <View style={{ opacity: on ? 1 : 0 }} pointerEvents={on ? 'auto' : 'none'}>
                   <VolumeSlider
                     value={on ? vol : 0}
@@ -298,6 +298,10 @@ const styles = StyleSheet.create({
     marginTop: 10,
     color: 'rgba(255,255,255,0.8)',
     fontSize: 14,
+  },
+  labelLong: {
+    fontSize: 12,
+    lineHeight: 17,
   },
   labelOn: {
     color: '#fff',

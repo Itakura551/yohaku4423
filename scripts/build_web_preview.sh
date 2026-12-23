@@ -12,9 +12,8 @@ EXPO_OFFLINE=1 CI=1 npx expo export --platform web
 cd dist
 rm -f metadata.json
 find assets/node_modules -name '*.ttf' ! -name 'Ionicons*' -delete
-for f in assets/assets/sounds/*.m4a; do
-  ffmpeg -v error -y -i "$f" -c:a libmp3lame -b:a 160k "${f%.m4a}.mp3" && rm "$f"
-done
+printf '%s\0' assets/assets/sounds/*.m4a | xargs -0 -P 4 -I{} sh -c \
+  'ffmpeg -v error -y -i "$1" -c:a libmp3lame -b:a 128k "${1%.m4a}.mp3" && rm "$1"' _ {}
 mv _expo app
 BUNDLE=$(ls app/static/js/web/*.js)
 sed -i 's#exports="/assets/#exports="./assets/#g; s#\(exports="./assets/assets/sounds/[^"]*\)\.m4a"#\1.mp3"#g' "$BUNDLE"

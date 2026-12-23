@@ -257,6 +257,8 @@ private struct SoundCell: View {
             Text(sound.label)
                 .font(.system(size: 14, weight: on ? .semibold : .regular))
                 .foregroundStyle(on ? Color.white : Color.white.opacity(0.8))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .padding(.top, 10)
                 .accessibilityHidden(true)
 
